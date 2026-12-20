@@ -24,8 +24,21 @@ public class ChatHeadEnabler implements IXposedHookLoadPackage {
             ChatHeadSettings.attach(context);
             var provider = new DataProvider(context);
             var mode = ChatHeadSettings.getMode(context);
-            var hook = XC_MethodReplacement.returnConstant(mode);
-            provider.getMethods().forEach(m-> XposedBridge.hookMethod(m, hook));
+            var methods = provider.getMethods();
+            var hook = new XC_MethodReplacement() {
+                private boolean reported;
+
+                @Override protected Object replaceHookedMethod(MethodHookParam param) {
+                    if (!reported) {
+                        reported = true;
+                        XposedBridge.log("ChatHeadEnabler: Messenger selected "
+                                + (mode ? "bubbles" : "chat heads"));
+                    }
+                    return mode;
+                }
+            };
+            methods.forEach(m -> XposedBridge.hookMethod(m, hook));
+            XposedBridge.log("ChatHeadEnabler: registered " + methods.size() + " mode hook(s)");
         }, ChatHeadEnabler::fallback);
     }
 

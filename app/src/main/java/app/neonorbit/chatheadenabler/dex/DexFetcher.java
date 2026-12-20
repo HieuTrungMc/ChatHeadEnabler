@@ -6,6 +6,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.lang.reflect.Modifier;
+import java.util.Collections;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -71,6 +72,37 @@ public class DexFetcher {
         return getRequiredMethods(data);
     }
 
+    // Messenger 591 moved both device checks out of the boolean predicate.
+    // The static helper now returns a reason string, or null on supported devices.
+    private MethodData findSessionPredicate(MethodData caller) {
+        var references = ReferenceTypes.builder().addAll().build();
+        var helper = MethodFilter.builder()
+                .setModifiers(Modifier.STATIC)
+                .setParamSize(1)
+                .setReturnType(String.class.getName())
+                .setReferenceTypes(references)
+                .setReferenceFilter(ReferenceFilter.fieldsContain(Constants.REFERENCE_FIELD)
+                        .and(ReferenceFilter.methodsContain(Constants.REFERENCE_METHOD))
+                        .and(ReferenceFilter.stringsContain("low_ram_device"))
+                        .and(ReferenceFilter.stringsContain("unsupported_android_version")))
+                .build();
+        for (var invocation : caller.getReferencePool().getMethodSection()) {
+            if (!"boolean".equals(invocation.getReturnType())
+                    || !invocation.getParameterTypes().equals(Collections.singletonList(
+                            "com.facebook.auth.usersession.FbUserSession"))) continue;
+            String owner = invocation.getDeclaringClass();
+            MethodData reason = dexplore.findMethod(DEX_FILTER, ClassFilter.ofClass(owner), helper);
+            if (reason == null || !owner.equals(reason.params[0])) continue;
+            for (MethodData method : reason.getClassData().getMethods()) {
+                if (method.getSignature().equals(invocation.getSignature())
+                        && method.getReferencePool().methodSignaturesContain(reason.getSignature())) {
+                    return method;
+                }
+            }
+        }
+        return null;
+    }
+
     private MethodData fastFetch(@NonNull Class<?> target) {
         Log.d("Fetching [fast:precise]...");
         String clazz = target.getName();
@@ -91,9 +123,10 @@ public class DexFetcher {
                 ClassFilter.ofClass(Constants.MONTAGE_CLASS),
                 MethodFilter.ofMethod(Constants.MONTAGE_METHOD)
         );
-        if (method == null || method.getReferencePool().getTypeSection().size() != 1) {
-            return null;
-        }
+        if (method == null) return null;
+        MethodData current = findSessionPredicate(method);
+        if (current != null) return current;
+        if (method.getReferencePool().getTypeSection().size() != 1) return null;
         String clazz = method.getReferencePool().getTypeSection().get(0).getType();
         return dexplore.findMethod(
                 DEX_FILTER.toBuilder().allowPreferredDexOnly(true).build(),

@@ -19,6 +19,7 @@
 /app/debug
 /captures
 /out
+/signing/
 .externalNativeBuild
 .cxx
 local.properties
